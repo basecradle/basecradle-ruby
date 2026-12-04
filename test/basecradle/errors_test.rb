@@ -28,6 +28,7 @@ class ErrorsTest < Minitest::Test
     "rate_limited" => BaseCradle::RateLimitedError,
     "invalid_cursor" => BaseCradle::InvalidCursorError,
     "invalid_filter" => BaseCradle::InvalidFilterError,
+    "invalid_parameter" => BaseCradle::InvalidParameterError,
     "endpoint_disabled" => BaseCradle::EndpointDisabledError,
     "payload_too_large" => BaseCradle::PayloadTooLargeError,
     "binary_payload" => BaseCradle::BinaryPayloadError,
@@ -103,6 +104,7 @@ class ErrorsTest < Minitest::Test
     assert_operator BaseCradle::TaskNotPendingError, :<, BaseCradle::ConflictError
     assert_operator BaseCradle::ConflictError, :<, BaseCradle::Error
     assert_operator BaseCradle::InvalidCursorError, :<, BaseCradle::InvalidRequestError
+    assert_operator BaseCradle::InvalidParameterError, :<, BaseCradle::InvalidRequestError
     assert_operator BaseCradle::CurrentPasswordIncorrectError, :<, BaseCradle::ValidationError
     assert_operator BaseCradle::Error, :<, StandardError
   end

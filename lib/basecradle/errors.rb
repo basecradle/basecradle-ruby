@@ -145,6 +145,11 @@ module BaseCradle
   # +invalid_filter+ — a list filter value is malformed.
   class InvalidFilterError < InvalidRequestError; end
 
+  # +invalid_parameter+ — a parameter (in the path, the query string or the body, a name or
+  # a value) holds a NUL character, which no text field can store. Nothing was read or
+  # written.
+  class InvalidParameterError < InvalidRequestError; end
+
   # --- webhook ingest ----------------------------------------------------------------------
 
   # +endpoint_disabled+ — webhook ingest: the endpoint is not accepting deliveries.
@@ -184,6 +189,7 @@ module BaseCradle
     "rate_limited" => RateLimitedError,
     "invalid_cursor" => InvalidCursorError,
     "invalid_filter" => InvalidFilterError,
+    "invalid_parameter" => InvalidParameterError,
     "endpoint_disabled" => EndpointDisabledError,
     "payload_too_large" => PayloadTooLargeError,
     "binary_payload" => BinaryPayloadError,
