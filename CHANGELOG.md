@@ -9,6 +9,21 @@ section**. The newest heading is always the version `lib/basecradle/version.rb` 
 a release writes its entry and its version in the same PR — and `test/changelog_test.rb`
 fails CI if the two ever disagree.
 
+## [0.17.7] - 2026-12-04
+
+A patch release that gives an error code the platform added on 2026-12-04 a class
+([#343](https://github.com/basecradle/basecradle-ruby/issues/343)). No verb is added or
+removed, and no signature changes.
+
+### Fixed
+
+- **`invalid_parameter` maps to `BaseCradle::InvalidParameterError`.** The API documents
+  this code (`400`): a parameter (in the path, the query string or the body, a name or a
+  value) holds a NUL character, which no text field can store, so nothing was read or
+  written. It is an `InvalidRequestError`, like `invalid_cursor` and `invalid_filter`, so a
+  caller that rescues that class already catches it. Until now the registry did not list
+  it, so it would have read as a bare `BaseCradle::Error`.
+
 ## [0.17.6] - 2026-11-27
 
 A patch release that adds one sentence to the docs
@@ -1173,6 +1188,7 @@ the Python SDK's behavior in idiomatic Ruby. Zero runtime dependencies.
 - **Quality bars** — a README-as-tested-doc harness (every example runs against a mocked
   API) and a spec drift-guard (CI fails if the live API grows beyond the SDK).
 
+[0.17.7]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.17.7
 [0.17.6]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.17.6
 [0.17.5]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.17.5
 [0.17.4]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.17.4
