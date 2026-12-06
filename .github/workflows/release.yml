@@ -65,7 +65,7 @@ jobs:
             exit 1
           fi
           echo "Tag $GITHUB_REF_NAME is on main's tip ($tagged)."
-      - uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: "3.3"
       - name: Build the gem
@@ -158,14 +158,14 @@ jobs:
       # so every gem installed system-wide is visible to the signer. Installed there, the
       # bundle's json 3.1 broke sigstore's protobug 0.1.0, signing failed, and release-gem
       # quietly pushed 0.14.2 with no attestation on a green job.
-      - uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.343.0
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: "3.4"
       - name: Install the bundle fresh
         run: |
           bundle config set --local path vendor/bundle
           bundle install
-      - uses: rubygems/release-gem@5c53f5308233b7c0f47411f0471b3faae6fa57b2 # v1.4.2
+      - uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1.5.0
       # A release that lost its attestation fails here (#297). When signing fails for any
       # reason, release-gem pushes the gem unsigned and its step stays green: 0.14.2 went out
       # that way (#286). This step cannot un-publish anything — a RubyGems version is
