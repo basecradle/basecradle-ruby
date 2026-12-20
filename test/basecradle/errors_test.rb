@@ -106,6 +106,7 @@ class ErrorsTest < Minitest::Test
     assert_operator BaseCradle::InvalidCursorError, :<, BaseCradle::InvalidRequestError
     assert_operator BaseCradle::InvalidParameterError, :<, BaseCradle::InvalidRequestError
     assert_operator BaseCradle::CurrentPasswordIncorrectError, :<, BaseCradle::ValidationError
+    assert_operator BaseCradle::StorageUploadError, :<, BaseCradle::APIConnectionError
     assert_operator BaseCradle::Error, :<, StandardError
   end
 end

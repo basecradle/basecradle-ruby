@@ -220,13 +220,18 @@ module BaseCradle
     # A key HTTP cannot carry exactly as given raises ArgumentError before anything is
     # sent (see BaseCradle.idempotency_headers).
     #
+    # With the client's +max_retries+ set, a lost connection re-sends the bytes to storage
+    # (the same bytes to the same URL are safe to send twice) and re-sends a keyed create;
+    # asking for the upload is an unkeyed +POST+, so it is not re-sent.
+    #
     # A file over the limit raises ValidationError (step 1); storage refusing the bytes,
-    # or never answering, raises StorageUploadError (step 2). Either way no asset exists.
+    # or never answering, raises StorageUploadError (step 2), an APIConnectionError. Either
+    # way no asset exists.
     def create(file:, description: nil, idempotency_key: nil)
       # The key is checked before the file is opened: a bad key opens nothing, and a
       # missing path cannot hide the key's error.
       headers = BaseCradle.idempotency_headers(idempotency_key)
-      signed_id = DirectUpload.upload(@client, file, retryable: !headers.nil?)
+      signed_id = DirectUpload.upload(@client, file)
       asset = { "file" => signed_id }
       asset["description"] = description unless description.nil?
       response = @client.request("POST", "/timelines/#{@timeline_uuid}/assets",

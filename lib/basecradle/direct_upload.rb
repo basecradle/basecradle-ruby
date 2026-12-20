@@ -107,21 +107,19 @@ module BaseCradle
     # Steps 1 and 2 for +file+ (a path, a Pathname, or a binary IO read from its current
     # position). Returns the +signed_id+ step 3 attaches.
     #
-    # +retryable+ is whether a lost connection may be retried under the client's
-    # +max_retries+: true exactly when the create carries an idempotency key, the rule
-    # step 3 is held to. Asking for an upload twice leaves at most an unattached blob, and
-    # a +PUT+ sends the same bytes again.
-    def upload(client, file, retryable:)
+    # Step 1 is an unkeyed +POST+, so, like every other, it is never re-sent. Step 2 is
+    # re-sent after a lost connection under the client's +max_retries+, with or without an
+    # idempotency key on the create: a +PUT+ of the same bytes to the same URL is safe to
+    # repeat. Step 3 follows the client's ordinary rule (TimelineAssets#create).
+    def upload(client, file)
       with_source(file) do |filename, source|
         checksum, byte_size = digest(source)
-        blob = client.retry_lost_connections(retryable) do
-          client.request("POST", PATH, json: { "blob" => {
-            "filename" => filename, "byte_size" => byte_size, "checksum" => checksum,
-            "content_type" => content_type_for(filename)
-          } })
-        end
+        blob = client.request("POST", PATH, json: { "blob" => {
+          "filename" => filename, "byte_size" => byte_size, "checksum" => checksum,
+          "content_type" => content_type_for(filename)
+        } })
         target = blob.fetch("direct_upload")
-        send_to_storage(client, source, byte_size, target.fetch("url"), target.fetch("headers"), retryable)
+        send_to_storage(client, source, byte_size, target.fetch("url"), target.fetch("headers"))
         blob.fetch("signed_id")
       end
     end
@@ -199,12 +197,20 @@ module BaseCradle
       [ md5.base64digest, size ]
     end
 
-    # Step 2, retried on a lost connection when +retryable+. A failure of any kind raises
-    # StorageUploadError, naming the step and the status, and never the URL.
-    def send_to_storage(client, source, byte_size, url, headers, retryable)
+    # Step 2, re-sent from the file's start after a lost connection, up to the client's
+    # +max_retries+ times. An answer from storage, a refusal included, is never re-sent: it
+    # reached us. A failure of any kind raises StorageUploadError, naming the step and the
+    # status, and never the URL.
+    def send_to_storage(client, source, byte_size, url, headers)
       uri = storage_uri(url)
-      response = client.retry_lost_connections(retryable) do
-        source.call { |io| put(uri, io, byte_size, headers, client.timeout) }
+      response = begin
+        client.retry_lost_connections(true) do
+          source.call { |io| put(uri, io, byte_size, headers, client.timeout) }
+        end
+      rescue APIConnectionError => e
+        # Scoped to the sending alone: StorageUploadError is an APIConnectionError too, so a
+        # rescue around the whole method would catch the refusal raised below.
+        raise StorageUploadError, "Sending the file to storage (step 2 of 3) failed: #{e.message}"
       end
       return if (200..299).cover?(response.code.to_i)
 
@@ -212,8 +218,6 @@ module BaseCradle
         "Sending the file to storage (step 2 of 3) failed: storage answered HTTP #{response.code}.",
         status: response.code.to_i
       )
-    rescue APIConnectionError => e
-      raise StorageUploadError, "Sending the file to storage (step 2 of 3) failed: #{e.message}"
     end
 
     # The storage URL as a URI, or StorageUploadError when it is not an absolute http(s)

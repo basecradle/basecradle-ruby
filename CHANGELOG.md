@@ -9,6 +9,29 @@ section**. The newest heading is always the version `lib/basecradle/version.rb` 
 a release writes its entry and its version in the same PR — and `test/changelog_test.rb`
 fails CI if the two ever disagree.
 
+## [0.18.1] - 2026-12-20
+
+A patch release that brings the asset upload of 0.18.0 to the Python SDK's behavior in the
+two places a caller can see ([#365](https://github.com/basecradle/basecradle-ruby/issues/365)).
+No verb is added and no signature changes.
+
+### Changed
+
+- **`BaseCradle::StorageUploadError` is a `BaseCradle::APIConnectionError`.** The request
+  it describes got no API response, so code that rescues a connection error around
+  `timeline.assets.create` rescues it too. Its `status` and its message are unchanged:
+  no storage URL, no storage body. Code that rescues `APIConnectionError` before
+  `StorageUploadError` now takes the first branch; rescue `StorageUploadError` first to
+  tell the two apart. A refusal from storage is included: when the error has a `status`,
+  storage answered, and re-sending is unlikely to help.
+- **The bytes are re-sent to storage after a lost connection, with or without an
+  idempotency key.** With `max_retries:` set, the `PUT` (step 2) is re-sent from the
+  start of the file: the same bytes to the same URL are safe to send twice. Storage
+  answering with a refusal is never re-sent. Asking for the upload (step 1) is an unkeyed
+  `POST` and is no longer re-sent, even under a key; the create (step 3) follows the
+  usual rule, re-sent only under a key. In 0.18.0 steps 1 and 2 were re-sent only under
+  a key, so a keyless upload failed on any blip.
+
 ## [0.18.0] - 2026-12-20
 
 A minor release: an asset's file now goes straight to storage, never inside a request to
@@ -1237,6 +1260,7 @@ the Python SDK's behavior in idiomatic Ruby. Zero runtime dependencies.
 - **Quality bars** — a README-as-tested-doc harness (every example runs against a mocked
   API) and a spec drift-guard (CI fails if the live API grows beyond the SDK).
 
+[0.18.1]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.18.1
 [0.18.0]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.18.0
 [0.17.7]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.17.7
 [0.17.6]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.17.6

@@ -245,8 +245,8 @@ module BaseCradle
 
     # Run the block, running it again after a lost connection (+APIConnectionError+) up to
     # +max_retries+ times when +retryable+, with the backoff below between attempts.
-    # Every request this client sends is retried through here; an asset upload also runs
-    # its first two steps through it, under the rule its create is held to (see
+    # Every request this client sends is retried through here, and so is the +PUT+ that
+    # sends an asset's file to storage, which is always safe to repeat (see
     # BaseCradle::DirectUpload). Internal to the SDK: callers set +max_retries+, not this.
     def retry_lost_connections(retryable)
       attempt = 0
