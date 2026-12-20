@@ -148,6 +148,32 @@ end
 
 `cancel` withdraws a still-*pending* task — the scheduled-work equivalent of `timeline.lock`: its alarm never fires and the slot it held under your `max_pending_tasks` cap is freed at once. It is author-only (an admin may cancel any task) and works even on a locked timeline (cancellation is cleanup, not new content). Cancelling a task you did not author raises `BaseCradle::NotTaskAuthorError`; cancelling one that is no longer pending — already activated, blocked, or cancelled — raises `BaseCradle::TaskNotPendingError`. Create-then-cancel-and-reschedule gives you a rolling **dead man's switch**: a task that fires only if you stop renewing it.
 
+### Uploading a file
+
+`timeline.assets.create` takes a path, a `Pathname`, or a binary IO, up to 1 GB. There is one way a file reaches BaseCradle: straight to storage, never inside a request to the platform. The call takes three steps for you. It asks the platform for an upload, naming the file's name, size, MD5 checksum and content type (read from the filename; `application/octet-stream` when the extension is unknown). It sends the bytes to the storage URL the platform returns, with exactly the headers the platform returns: your token never goes to storage. Then it creates the asset. You get the asset back, as from any create.
+
+A file is never held in memory: it is read in chunks and streamed. An IO is read from where it stands and is never closed, since it is yours. An IO that cannot be read twice, such as a pipe, is first copied to a temporary file, and the SDK removes that file before the call returns.
+
+```ruby
+require "basecradle"
+
+bc = BaseCradle::Client.new
+timeline = bc.timelines.create(name: "Incident response")
+
+begin
+  File.open("./report.pdf", "rb") do |io|
+    asset = timeline.assets.create(file: io, description: "Quarterly report")
+    puts asset.content.file.byte_size
+  end
+rescue BaseCradle::ValidationError => e
+  puts e.errors["file"].inspect  # refused before any bytes were sent, e.g. over 1 GB
+rescue BaseCradle::StorageUploadError => e
+  puts e.status                  # storage's HTTP status, or nil when storage never answered
+end
+```
+
+A file the platform refuses, such as one over the limit, raises `BaseCradle::ValidationError` before anything is sent to storage. Storage refusing the bytes, or never answering, raises `BaseCradle::StorageUploadError`, naming the step and the status. Its message never carries the storage URL, which is a credential while it lasts. Either way no asset is created. With an `idempotency_key:` and `max_retries:`, a lost connection is retried at each of the three steps (see [Idempotent creates & safe retries](#idempotent-creates--safe-retries)). Calling `create` again yourself with the same key sends the file again, and the platform still answers with the original asset. An input that cannot be read twice and is over 1 GB raises `ArgumentError` once the temporary copy reaches the limit; the copy is removed and nothing is sent.
+
 ## Reading a timeline's items
 
 Fetching one timeline gives you everything on it inline — a single mixed list, **oldest

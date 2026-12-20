@@ -45,6 +45,13 @@ module BaseCradle
   # The underlying exception is preserved as +cause+.
   class APIConnectionError < Error; end
 
+  # Step 2 of an asset upload failed: sending the file's bytes to storage (see
+  # BaseCradle::DirectUpload). +status+ is the HTTP status storage answered with, or +nil+
+  # when storage never answered (the lost connection is +cause+). The message names the
+  # step and the status, never the storage URL, which is a credential, and never storage's
+  # response body, which can echo the signed request. No asset was created.
+  class StorageUploadError < Error; end
+
   # --- 401: authentication ---------------------------------------------------------------
 
   # Authentication failed (HTTP 401).

@@ -56,6 +56,7 @@ class ReadmeTest < Minitest::Test
     stub_request(:delete, %r{#{BASE_URL}/timelines/[^/]+\z}).to_return(status: 204)
     stub_request(:post, %r{#{BASE_URL}/timelines/.+/messages})
       .to_return(status: 201, body: { "message" => message_payload }.to_json)
+    stub_direct_upload
     stub_request(:post, %r{#{BASE_URL}/timelines/.+/assets})
       .to_return(status: 201, body: { "asset" => asset_payload }.to_json)
     stub_request(:post, %r{#{BASE_URL}/timelines/.+/tasks})

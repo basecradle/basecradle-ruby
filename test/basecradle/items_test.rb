@@ -176,10 +176,12 @@ class ItemsTest < Minitest::Test
     end
   end
 
-  def test_asset_upload_from_a_path_is_multipart
+  # Every form of file the call takes goes the one way: straight to storage, then the
+  # asset is created from the signed_id as JSON. Nothing travels as multipart.
+  def test_asset_upload_from_a_path_goes_straight_to_storage
     timeline = fetch_timeline
-    stub_request(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets")
-      .to_return(status: 201, body: { "asset" => asset_payload }.to_json)
+    stub_direct_upload
+    stub_asset_create
 
     Tempfile.create([ "report", ".pdf" ]) do |file|
       file.write("%PDF fabricated")
@@ -188,28 +190,26 @@ class ItemsTest < Minitest::Test
       assert_instance_of BaseCradle::Asset, asset
     end
 
-    assert_requested(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets") do |req|
-      req.headers["Content-Type"].to_s.start_with?("multipart/form-data")
-    end
+    assert_requested(:put, STORAGE_URL, body: "%PDF fabricated")
+    assert_asset_created_from_the_signed_id(description: "Quarterly report")
   end
 
   def test_asset_upload_accepts_an_io
     timeline = fetch_timeline
-    stub_request(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets")
-      .to_return(status: 201, body: { "asset" => asset_payload }.to_json)
+    stub_direct_upload
+    stub_asset_create
 
     asset = timeline.assets.create(file: StringIO.new("%PDF fabricated"))
 
     assert_instance_of BaseCradle::Asset, asset
-    assert_requested(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets") do |req|
-      req.headers["Content-Type"].to_s.start_with?("multipart/form-data")
-    end
+    assert_requested(:put, STORAGE_URL, body: "%PDF fabricated")
+    assert_asset_created_from_the_signed_id(description: nil)
   end
 
   def test_asset_upload_accepts_a_pathname
     timeline = fetch_timeline
-    stub_request(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets")
-      .to_return(status: 201, body: { "asset" => asset_payload }.to_json)
+    stub_direct_upload
+    stub_asset_create
 
     Tempfile.create([ "report", ".pdf" ]) do |file|
       file.write("%PDF fabricated")
@@ -218,9 +218,8 @@ class ItemsTest < Minitest::Test
       assert_instance_of BaseCradle::Asset, asset
     end
 
-    assert_requested(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets") do |req|
-      req.headers["Content-Type"].to_s.start_with?("multipart/form-data")
-    end
+    assert_requested(:put, STORAGE_URL, body: "%PDF fabricated")
+    assert_asset_created_from_the_signed_id(description: "Quarterly report")
   end
 
   def test_timeline_messages_iterate_filtered_by_that_timeline
@@ -405,16 +404,20 @@ class ItemsTest < Minitest::Test
     assert_nothing_posted
   end
 
-  def test_asset_create_sends_the_idempotency_key_header
+  # The key rides step 3 only: the asset create is what the platform dedupes. Steps 1 and
+  # 2 never carry it.
+  def test_asset_create_sends_the_idempotency_key_header_on_step_3_only
     timeline = fetch_timeline
-    stub_request(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets")
-      .to_return(status: 201, body: { "asset" => asset_payload }.to_json)
+    stub_direct_upload
+    stub_asset_create
 
     timeline.assets.create(file: StringIO.new("%PDF fabricated"), idempotency_key: KEY)
 
     assert_requested(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets") do |req|
       req.headers["Idempotency-Key"] == KEY
     end
+    assert_requested(:post, DIRECT_UPLOADS_URL) { |req| !req.headers.key?("Idempotency-Key") }
+    assert_requested(:put, STORAGE_URL) { |req| !req.headers.key?("Idempotency-Key") }
   end
 
   def test_task_create_sends_the_idempotency_key_header
@@ -442,10 +445,19 @@ class ItemsTest < Minitest::Test
     assert_equal first.content.uuid, second.content.uuid
   end
 
-  def test_keyed_asset_upload_is_retried_and_resends_the_whole_body
+  # A keyed upload survives a lost connection at every step, because the key makes the
+  # whole create safe to resend: asking for an upload twice leaves at most an unattached
+  # blob, a PUT sends the same bytes again, and step 3 is deduped by the key. Each resend
+  # of the bytes carries the whole file, not the tail the first attempt left unread.
+  def test_keyed_asset_upload_is_retried_at_every_step_and_resends_the_whole_body
     bc = BaseCradle::Client.new(FAKE_TOKEN, max_retries: 1)
     stub_request(:get, "#{BASE_URL}/timelines/#{TIMELINE_UUID}")
       .to_return(status: 200, body: { "timeline" => timeline_payload, "items" => [] }.to_json)
+    stub_direct_upload
+    stub_request(:post, DIRECT_UPLOADS_URL).to_timeout.then.to_return do |request|
+      { status: 200, body: direct_upload_payload(JSON.parse(request.body).fetch("blob")).to_json }
+    end
+    stub_request(:put, STORAGE_URL).to_timeout.then.to_return(status: 200)
     stub_request(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets")
       .to_timeout.then.to_return(status: 201, body: { "asset" => asset_payload }.to_json)
 
@@ -455,10 +467,36 @@ class ItemsTest < Minitest::Test
     end
 
     assert_instance_of BaseCradle::Asset, asset
-    # The upload survived a lost connection because the key made the resend safe; the IO
-    # is rewound between attempts (see Client#rewind_form) so the resend carries the whole
-    # file rather than the tail left after the first attempt read it.
+    assert_requested(:post, DIRECT_UPLOADS_URL, times: 2)
+    assert_requested(:put, STORAGE_URL, times: 2, body: "%PDF fabricated")
     assert_requested(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets", times: 2)
+  end
+
+  # An unkeyed upload is never retried, at any step, whatever max_retries says: the
+  # create it belongs to could not be deduped.
+  def test_unkeyed_asset_upload_is_never_retried
+    bc = BaseCradle::Client.new(FAKE_TOKEN, max_retries: 3)
+    stub_request(:get, "#{BASE_URL}/timelines/#{TIMELINE_UUID}")
+      .to_return(status: 200, body: { "timeline" => timeline_payload, "items" => [] }.to_json)
+    timeline = bc.timelines.get(TIMELINE_UUID)
+    stub_request(:post, DIRECT_UPLOADS_URL).to_timeout
+
+    stub_method(bc, :backoff, nil) do
+      assert_raises(BaseCradle::APIConnectionError) do
+        timeline.assets.create(file: StringIO.new("%PDF fabricated"))
+      end
+    end
+    assert_requested(:post, DIRECT_UPLOADS_URL, times: 1)
+
+    stub_direct_upload
+    stub_request(:put, STORAGE_URL).to_timeout
+    stub_method(bc, :backoff, nil) do
+      assert_raises(BaseCradle::StorageUploadError) do
+        timeline.assets.create(file: StringIO.new("%PDF fabricated"))
+      end
+    end
+    assert_requested(:put, STORAGE_URL, times: 1)
+    assert_not_requested(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets")
   end
 
   private
@@ -471,6 +509,21 @@ class ItemsTest < Minitest::Test
     stub_request(:get, "#{BASE_URL}/tasks/#{TASK_UUID}")
       .to_return(status: 200, body: { "task" => task_payload }.to_json)
     @bc.tasks.get(TASK_UUID)
+  end
+
+  def stub_asset_create
+    stub_request(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets")
+      .to_return(status: 201, body: { "asset" => asset_payload }.to_json)
+  end
+
+  # Step 3 is JSON naming the signed_id, with the description only when one was given.
+  def assert_asset_created_from_the_signed_id(description:)
+    expected = { "file" => SIGNED_ID }
+    expected["description"] = description unless description.nil?
+    assert_requested(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets") do |req|
+      req.headers["Content-Type"] == "application/json" &&
+        JSON.parse(req.body) == { "asset" => expected }
+    end
   end
 
   def fetch_timeline

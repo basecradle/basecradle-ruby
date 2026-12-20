@@ -46,6 +46,8 @@ module DriftGuard
     [ "GET", "/assets" ] => "bc.assets (iteration) / .filter",
     [ "GET", "/assets/{id}" ] => "bc.assets.get",
     [ "POST", "/timelines/{timeline_id}/assets" ] => "timeline.assets.create",
+    # Not in the spec today; the first of asset create's three steps (BaseCradle::DirectUpload).
+    [ "POST", "/rails/active_storage/direct_uploads" ] => "timeline.assets.create (step 1)",
     # Tasks
     [ "GET", "/tasks" ] => "bc.tasks (iteration) / .filter",
     [ "GET", "/tasks/{id}" ] => "bc.tasks.get",
