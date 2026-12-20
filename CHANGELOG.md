@@ -9,6 +9,55 @@ section**. The newest heading is always the version `lib/basecradle/version.rb` 
 a release writes its entry and its version in the same PR — and `test/changelog_test.rb`
 fails CI if the two ever disagree.
 
+## [0.18.0] - 2026-12-20
+
+A minor release: an asset's file now goes straight to storage, never inside a request to
+the platform ([#361](https://github.com/basecradle/basecradle-ruby/issues/361)). The
+platform is removing the in-request (multipart) upload, so every earlier version's
+`timeline.assets.create` stops working when it does. Upgrade before then.
+`timeline.assets.create` keeps its signature and its return value.
+
+### Changed
+
+- **`timeline.assets.create` takes three steps.** It asks the platform for an upload
+  (`POST /rails/active_storage/direct_uploads`, naming the file's name, size, MD5 checksum
+  and content type), sends the bytes to the storage URL the answer carries with exactly
+  the headers it carries, and creates the asset from the returned `signed_id` as JSON. The
+  bearer token never goes to storage: the `PUT` carries no `Authorization` and none of the
+  SDK's own headers. The storage URL is a credential while it lasts and never appears in
+  an error or a render.
+- **A file is never held in memory.** The digest and size are read in 1 MiB chunks and
+  the `PUT` streams. An input that cannot be read twice (a pipe, or an object with only
+  `read`) is copied to a temporary file first, and that file is removed before the call
+  returns, whether it succeeds or raises. The copy stops at the 1 GB asset limit: past
+  it, `ArgumentError`, and nothing is sent.
+- **The content type comes from the filename**, `application/octet-stream` when the
+  extension is unknown.
+- **The idempotency key rides the asset create only.** With a key and `max_retries:`, a
+  lost connection is retried at each of the three steps; a retried create re-sends the
+  same `signed_id`. Without a key no step is retried, as before. Calling `create` again
+  with the same key sends the file again; the platform still answers with the original
+  asset.
+
+### Fixed
+
+- **`Net::WriteTimeout` is a lost connection.** It joins the errors that raise
+  `BaseCradle::APIConnectionError` (and are retried under a key); before, a request
+  body that storage or the platform stopped reading escaped as a bare `Net::WriteTimeout`.
+
+### Added
+
+- **`BaseCradle::StorageUploadError`**, raised when storage refuses the bytes (`status`
+  is its HTTP status) or never answers (`status` is `nil`). Its message names the step and
+  the status, never the storage URL, and never storage's body, which can echo the signed
+  request.
+- **`BaseCradle::Client#timeout`**, a reader for the timeout the client was built with.
+
+### Removed
+
+- **The in-request upload.** `Client#request` no longer takes `form:`. It existed only for
+  the multipart asset upload, which the API is removing; there is one way to upload.
+
 ## [0.17.7] - 2026-12-04
 
 A patch release that gives an error code the platform added on 2026-12-04 a class
@@ -1188,6 +1237,7 @@ the Python SDK's behavior in idiomatic Ruby. Zero runtime dependencies.
 - **Quality bars** — a README-as-tested-doc harness (every example runs against a mocked
   API) and a spec drift-guard (CI fails if the live API grows beyond the SDK).
 
+[0.18.0]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.18.0
 [0.17.7]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.17.7
 [0.17.6]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.17.6
 [0.17.5]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.17.5

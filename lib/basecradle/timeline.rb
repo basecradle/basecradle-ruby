@@ -142,7 +142,7 @@ module BaseCradle
       TimelineMessages.new(require_client, uuid)
     end
 
-    # This timeline's assets: .create(file:, description:) (multipart) or iterate.
+    # This timeline's assets: .create(file:, description:) (straight to storage) or iterate.
     def assets
       TimelineAssets.new(require_client, uuid)
     end

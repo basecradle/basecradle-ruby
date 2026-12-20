@@ -6,6 +6,7 @@ require "uri"
 
 require_relative "contact_messages"
 require_relative "dashboard"
+require_relative "direct_upload"
 require_relative "errors"
 require_relative "header_value"
 require_relative "items"
@@ -49,7 +50,7 @@ module BaseCradle
 
     # Connection failures Net::HTTP raises that mean "the request never got a response".
     CONNECTION_ERRORS = [
-      SocketError, SystemCallError, Net::OpenTimeout, Net::ReadTimeout,
+      SocketError, SystemCallError, Net::OpenTimeout, Net::ReadTimeout, Net::WriteTimeout,
       OpenSSL::SSL::SSLError, EOFError, IOError
     ].freeze
 
@@ -60,7 +61,7 @@ module BaseCradle
       BaseCradle::Client.login(email_address:, password:).
     MSG
 
-    attr_reader :token, :base_url, :max_retries
+    attr_reader :token, :base_url, :timeout, :max_retries
 
     # The Dashboard .md URL the API points new peers at; set by +login+. Read the page
     # itself with +dashboard_md+.
@@ -235,12 +236,29 @@ module BaseCradle
     # +BaseCradle::Error+ for every non-2xx response, and +APIConnectionError+ when the
     # request never reaches the API.
     #
-    # +json+ sends an application/json body; +form+ (an array of Net::HTTP +set_form+
-    # parts) sends a multipart/form-data body (used for asset uploads). +params+ are
-    # query-string parameters. +headers+ is a hash of per-call headers merged over the
-    # defaults (how the four creates attach an +Idempotency-Key+).
-    def request(method, path, json: nil, params: nil, form: nil, headers: nil)
-      handle(deliver(method, path, json: json, params: params, form: form, headers: headers))
+    # +json+ sends an application/json body. +params+ are query-string parameters.
+    # +headers+ is a hash of per-call headers merged over the defaults (how the four creates
+    # attach an +Idempotency-Key+).
+    def request(method, path, json: nil, params: nil, headers: nil)
+      handle(deliver(method, path, json: json, params: params, headers: headers))
+    end
+
+    # Run the block, running it again after a lost connection (+APIConnectionError+) up to
+    # +max_retries+ times when +retryable+, with the backoff below between attempts.
+    # Every request this client sends is retried through here; an asset upload also runs
+    # its first two steps through it, under the rule its create is held to (see
+    # BaseCradle::DirectUpload). Internal to the SDK: callers set +max_retries+, not this.
+    def retry_lost_connections(retryable)
+      attempt = 0
+      begin
+        yield
+      rescue APIConnectionError
+        attempt += 1
+        raise if !retryable || attempt > @max_retries
+
+        backoff(attempt)
+        retry
+      end
     end
 
     # One check for +new+ and +login+, so a count +new+ refuses never reaches the mint.
@@ -346,24 +364,10 @@ module BaseCradle
     # Send the request, retrying on a lost connection up to +@max_retries+ times when the
     # request is safe to re-send. Everything else — the send itself, error mapping — is
     # unchanged from a single call.
-    def send_with_retry(method, uri, http_request, form)
-      attempt = 0
-      begin
+    def send_with_retry(method, uri, http_request)
+      retry_lost_connections(retryable?(method, http_request)) do
         self.class.perform(uri, http_request, @timeout)
-      rescue APIConnectionError
-        attempt += 1
-        raise if attempt > @max_retries || !retryable?(method, http_request)
-
-        rewind_form(form)
-        backoff(attempt)
-        retry
       end
-    end
-
-    # A multipart upload may have partly consumed its file IO before the connection failed;
-    # rewind any rewindable part so the resend transmits the whole body from the start.
-    def rewind_form(form)
-      form&.each { |part| part[1].rewind if part[1].respond_to?(:rewind) }
     end
 
     # A request is safe to auto-retry only when re-sending it can't create a duplicate: a
@@ -378,10 +382,10 @@ module BaseCradle
 
     # Build and send an authenticated request; returns the raw Net::HTTPResponse, whatever
     # its status. +request+ reads it as JSON; +dashboard_md+ reads it as text.
-    def deliver(method, path, json: nil, params: nil, form: nil, headers: nil)
+    def deliver(method, path, json: nil, params: nil, headers: nil)
       uri = build_uri(path, params)
-      http_request = build_request(method, uri, json, form, headers)
-      send_with_retry(method, uri, http_request, form)
+      http_request = build_request(method, uri, json, headers)
+      send_with_retry(method, uri, http_request)
     end
 
     # The encoding a text response declares in its Content-Type, or UTF-8 — the platform's
@@ -407,7 +411,7 @@ module BaseCradle
       uri
     end
 
-    def build_request(method, uri, json, form = nil, headers = nil)
+    def build_request(method, uri, json, headers = nil)
       klass = {
         "GET" => Net::HTTP::Get, "POST" => Net::HTTP::Post,
         "PUT" => Net::HTTP::Put, "PATCH" => Net::HTTP::Patch, "DELETE" => Net::HTTP::Delete
@@ -418,9 +422,7 @@ module BaseCradle
       request["Accept"] = "application/json"
       request["User-Agent"] = "basecradle-ruby/#{VERSION}"
       headers&.each { |name, value| request[name.to_s] = value unless value.nil? }
-      if form
-        request.set_form(form, "multipart/form-data")
-      elsif json
+      if json
         request["Content-Type"] = "application/json"
         request.body = JSON.generate(json)
       end

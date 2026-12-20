@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "pathname"
 require "time"
 
 require_relative "api_object"
@@ -194,7 +193,7 @@ module BaseCradle
     end
   end
 
-  # One timeline's assets: upload here (multipart), or iterate (newest first).
+  # One timeline's assets: upload here (straight to storage), or iterate (newest first).
   class TimelineAssets
     include Enumerable
     include PaginatedList
@@ -204,26 +203,34 @@ module BaseCradle
       @timeline_uuid = timeline_uuid
     end
 
-    # Upload a file to this timeline. +file+ is a path or a binary IO; +description+ optional.
+    # Upload a file to this timeline. +file+ is a path, a Pathname, or a binary IO (read
+    # from its current position, and never closed: it is yours); +description+ optional.
+    # Files up to 1 GB.
+    #
+    # The file goes straight to storage and never travels inside a request to the
+    # platform, in three steps: ask the platform for an upload, send the bytes to the
+    # storage URL it returns, then create the asset (see BaseCradle::DirectUpload). The
+    # bearer token is never sent to storage. Nothing is held in memory: the file is read in
+    # chunks and streamed, and an IO that cannot be read twice (a pipe) is spooled to a
+    # temporary file that is removed before this returns.
     #
     # +idempotency_key+ (optional, a UUID recommended) makes the upload safe to retry: the
     # platform stores at most one asset per key, so a resend returns the original asset
     # instead of uploading a second one. See +BaseCradle::Client#max_retries+.
     # A key HTTP cannot carry exactly as given raises ArgumentError before anything is
     # sent (see BaseCradle.idempotency_headers).
+    #
+    # A file over the limit raises ValidationError (step 1); storage refusing the bytes,
+    # or never answering, raises StorageUploadError (step 2). Either way no asset exists.
     def create(file:, description: nil, idempotency_key: nil)
       # The key is checked before the file is opened: a bad key opens nothing, and a
       # missing path cannot hide the key's error.
       headers = BaseCradle.idempotency_headers(idempotency_key)
-      filename, io, opened = open_upload(file)
-      parts = [ [ "asset[file]", io, { filename: filename } ] ]
-      parts << [ "asset[description]", description ] unless description.nil?
-      begin
-        response = @client.request("POST", "/timelines/#{@timeline_uuid}/assets", form: parts,
-                                   headers: headers)
-      ensure
-        io.close if opened
-      end
+      signed_id = DirectUpload.upload(@client, file, retryable: !headers.nil?)
+      asset = { "file" => signed_id }
+      asset["description"] = description unless description.nil?
+      response = @client.request("POST", "/timelines/#{@timeline_uuid}/assets",
+                                 json: { "asset" => asset }, headers: headers)
       Asset.new(response.fetch("asset"), client: @client)
     end
 
@@ -231,16 +238,6 @@ module BaseCradle
 
     def list
       AssetsResource.new(@client).filter(timeline: @timeline_uuid)
-    end
-
-    def open_upload(file)
-      if file.is_a?(String) || file.is_a?(Pathname)
-        path = file.to_s
-        [ File.basename(path), File.open(path, "rb"), true ]
-      else
-        name = file.respond_to?(:path) ? File.basename(file.path) : "file"
-        [ name, file, false ]
-      end
     end
   end
 

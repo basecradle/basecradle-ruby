@@ -197,6 +197,42 @@ module TestSupport
     item_payload("asset", { "uuid" => uuid, "description" => description, "file" => file }, **kw)
   end
 
+  # Asset create's first two steps (BaseCradle::DirectUpload), as the platform answers
+  # them. The signed_id and the storage URL are fabricated; the URL carries a signature in
+  # its query, as a real one does, so a test can prove it never leaks.
+  DIRECT_UPLOADS_URL = "#{BASE_URL}/rails/active_storage/direct_uploads".freeze
+  SIGNED_ID = "eyJfcmFpbHMiOnsiZGF0YSI6MSwicHVyIjoiYmxvYl9pZCJ9fQ==--abc123def456abc123def456abc123def456abc1"
+  STORAGE_URL = "https://storage.example.com/abc123?X-Amz-Signature=abc123def456"
+  STORAGE_SIGNATURE = "abc123def456"
+
+  # The step 1 answer for a requested blob: the three fields the SDK reads, beside the
+  # others the platform also sends today (which the SDK must tolerate and ignore).
+  def direct_upload_payload(blob)
+    {
+      "id" => 7, "key" => "abc123", "filename" => blob["filename"],
+      "content_type" => blob["content_type"], "byte_size" => blob["byte_size"],
+      "checksum" => blob["checksum"], "metadata" => {}, "service_name" => "amazon",
+      "created_at" => "2026-01-02T00:00:00.000Z",
+      "signed_id" => SIGNED_ID,
+      "direct_upload" => {
+        "url" => STORAGE_URL,
+        "headers" => {
+          "Content-Type" => blob["content_type"],
+          "Content-MD5" => blob["checksum"],
+          "Content-Disposition" => "inline; filename=\"#{blob['filename']}\""
+        }
+      }
+    }
+  end
+
+  # Stub steps 1 and 2. Step 1 answers whatever blob it was asked for.
+  def stub_direct_upload(storage_status: 200)
+    stub_request(:post, DIRECT_UPLOADS_URL).to_return do |request|
+      { status: 200, body: direct_upload_payload(JSON.parse(request.body).fetch("blob")).to_json }
+    end
+    stub_request(:put, STORAGE_URL).to_return(status: storage_status)
+  end
+
   def task_payload(uuid: "019e7750-66ee-7f8e-a8c5-2c2cf95e2c0b", instructions: "Review the report.",
                    activate_at: "2026-07-01T15:00:00.000Z", status: "pending", **kw)
     item_payload("task", { "uuid" => uuid, "instructions" => instructions,
