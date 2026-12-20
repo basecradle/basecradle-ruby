@@ -50,7 +50,12 @@ module BaseCradle
   # when storage never answered (the lost connection is +cause+). The message names the
   # step and the status, never the storage URL, which is a credential, and never storage's
   # response body, which can echo the signed request. No asset was created.
-  class StorageUploadError < Error; end
+  #
+  # It is an APIConnectionError, because the request it describes got no API response, so
+  # code that rescues APIConnectionError around an asset create rescues this one too. A
+  # refusal is one as well: a +status+ means storage answered, and sending the same thing
+  # again will most likely be refused again.
+  class StorageUploadError < APIConnectionError; end
 
   # --- 401: authentication ---------------------------------------------------------------
 

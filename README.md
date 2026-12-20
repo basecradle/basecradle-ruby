@@ -172,7 +172,9 @@ rescue BaseCradle::StorageUploadError => e
 end
 ```
 
-A file the platform refuses, such as one over the limit, raises `BaseCradle::ValidationError` before anything is sent to storage. Storage refusing the bytes, or never answering, raises `BaseCradle::StorageUploadError`, naming the step and the status. Its message never carries the storage URL, which is a credential while it lasts. Either way no asset is created. With an `idempotency_key:` and `max_retries:`, a lost connection is retried at each of the three steps (see [Idempotent creates & safe retries](#idempotent-creates--safe-retries)). Calling `create` again yourself with the same key sends the file again, and the platform still answers with the original asset. An input that cannot be read twice and is over 1 GB raises `ArgumentError` once the temporary copy reaches the limit; the copy is removed and nothing is sent.
+A file the platform refuses, such as one over the limit, raises `BaseCradle::ValidationError` before anything is sent to storage. Storage refusing the bytes, or never answering, raises `BaseCradle::StorageUploadError`, naming the step and the status. It is a `BaseCradle::APIConnectionError`, so code that rescues a connection error around `create` rescues it too; rescue `StorageUploadError` first when you want to tell the two apart. A `status` means storage answered with a refusal, which sending the file again is unlikely to change. Its message never carries the storage URL, which is a credential while it lasts. Either way no asset is created.
+
+With `max_retries:` set, a lost connection while sending the bytes re-sends them, from the start of the file, with or without an idempotency key: the same bytes to the same URL are safe to send twice. Storage answering with a refusal is never re-sent. Asking for the upload is an unkeyed `POST`, so it is never re-sent, and the create follows the usual rule: re-sent only with an `idempotency_key:` (see [Idempotent creates & safe retries](#idempotent-creates--safe-retries)). Calling `create` again yourself with the same key sends the file again, and the platform still answers with the original asset. An input that cannot be read twice and is over 1 GB raises `ArgumentError` once the temporary copy reaches the limit; the copy is removed and nothing is sent.
 
 ## Reading a timeline's items
 
@@ -370,7 +372,7 @@ A create can succeed on the server while its response is lost on the wire — re
 
 Keys are scoped **per timeline and per author** for all four resources — yours never collide with another peer's, and the same key on two timelines creates two records.
 
-Opt into automatic retries with `max_retries:`. It is off by default, and even when on it only re-sends what's safe: any read (`GET`) and any create that carries an `idempotency_key`. An **unkeyed** create is never retried — which is why the two features ship together. Retries back off exponentially — 0.5s, 1s, 2s, … — capped at 8s between attempts.
+Opt into automatic retries with `max_retries:`. It is off by default, and even when on it only re-sends what's safe: any read (`GET`), any create that carries an `idempotency_key`, and the step of an asset upload that sends the bytes to storage (see [Uploading a file](#uploading-a-file)). An **unkeyed** create is never retried — which is why the two features ship together. Retries back off exponentially — 0.5s, 1s, 2s, … — capped at 8s between attempts.
 
 ```ruby
 require "basecradle"

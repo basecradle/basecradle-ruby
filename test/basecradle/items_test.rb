@@ -445,58 +445,68 @@ class ItemsTest < Minitest::Test
     assert_equal first.content.uuid, second.content.uuid
   end
 
-  # A keyed upload survives a lost connection at every step, because the key makes the
-  # whole create safe to resend: asking for an upload twice leaves at most an unattached
-  # blob, a PUT sends the same bytes again, and step 3 is deduped by the key. Each resend
-  # of the bytes carries the whole file, not the tail the first attempt left unread.
-  def test_keyed_asset_upload_is_retried_at_every_step_and_resends_the_whole_body
+  # A keyed upload survives a lost connection at steps 2 and 3. The PUT sends the same
+  # bytes to the same URL again, the whole file and not the tail the first attempt left
+  # unread, and step 3 is deduped by the key. Step 1 carries no key, so it is not re-sent.
+  def test_keyed_asset_upload_retries_the_put_and_the_create
     bc = BaseCradle::Client.new(FAKE_TOKEN, max_retries: 1)
-    stub_request(:get, "#{BASE_URL}/timelines/#{TIMELINE_UUID}")
-      .to_return(status: 200, body: { "timeline" => timeline_payload, "items" => [] }.to_json)
+    timeline = fetch_timeline(bc)
     stub_direct_upload
-    stub_request(:post, DIRECT_UPLOADS_URL).to_timeout.then.to_return do |request|
-      { status: 200, body: direct_upload_payload(JSON.parse(request.body).fetch("blob")).to_json }
-    end
     stub_request(:put, STORAGE_URL).to_timeout.then.to_return(status: 200)
     stub_request(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets")
       .to_timeout.then.to_return(status: 201, body: { "asset" => asset_payload }.to_json)
 
     io = StringIO.new("%PDF fabricated")
     asset = stub_method(bc, :backoff, nil) do
-      bc.timelines.get(TIMELINE_UUID).assets.create(file: io, idempotency_key: KEY)
+      timeline.assets.create(file: io, idempotency_key: KEY)
     end
 
     assert_instance_of BaseCradle::Asset, asset
-    assert_requested(:post, DIRECT_UPLOADS_URL, times: 2)
+    assert_requested(:post, DIRECT_UPLOADS_URL, times: 1)
     assert_requested(:put, STORAGE_URL, times: 2, body: "%PDF fabricated")
     assert_requested(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets", times: 2)
   end
 
-  # An unkeyed upload is never retried, at any step, whatever max_retries says: the
-  # create it belongs to could not be deduped.
-  def test_unkeyed_asset_upload_is_never_retried
+  # Asking for an upload is an unkeyed POST, so a lost connection there is never re-sent,
+  # whatever max_retries says and whether or not the create carries a key.
+  def test_asking_for_an_upload_is_never_retried
+    [ nil, KEY ].each do |key|
+      WebMock.reset!
+      bc = BaseCradle::Client.new(FAKE_TOKEN, max_retries: 3)
+      timeline = fetch_timeline(bc)
+      stub_request(:post, DIRECT_UPLOADS_URL).to_timeout
+
+      error = stub_method(bc, :backoff, nil) do
+        assert_raises(BaseCradle::APIConnectionError, key.inspect) do
+          timeline.assets.create(file: StringIO.new("%PDF fabricated"), idempotency_key: key)
+        end
+      end
+
+      refute_kind_of BaseCradle::StorageUploadError, error, key.inspect
+      assert_requested(:post, DIRECT_UPLOADS_URL, times: 1)
+      assert_not_requested(:put, STORAGE_URL)
+    end
+  end
+
+  # An unkeyed upload re-sends the PUT after a lost connection, since the same bytes to the
+  # same URL are safe to send twice, and never re-sends the create, which nothing could
+  # dedupe.
+  def test_unkeyed_asset_upload_retries_the_put_but_never_the_create
     bc = BaseCradle::Client.new(FAKE_TOKEN, max_retries: 3)
-    stub_request(:get, "#{BASE_URL}/timelines/#{TIMELINE_UUID}")
-      .to_return(status: 200, body: { "timeline" => timeline_payload, "items" => [] }.to_json)
-    timeline = bc.timelines.get(TIMELINE_UUID)
-    stub_request(:post, DIRECT_UPLOADS_URL).to_timeout
+    timeline = fetch_timeline(bc)
+    stub_direct_upload
+    stub_request(:put, STORAGE_URL).to_timeout.then.to_return(status: 200)
+    stub_request(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets").to_timeout
 
     stub_method(bc, :backoff, nil) do
       assert_raises(BaseCradle::APIConnectionError) do
         timeline.assets.create(file: StringIO.new("%PDF fabricated"))
       end
     end
-    assert_requested(:post, DIRECT_UPLOADS_URL, times: 1)
 
-    stub_direct_upload
-    stub_request(:put, STORAGE_URL).to_timeout
-    stub_method(bc, :backoff, nil) do
-      assert_raises(BaseCradle::StorageUploadError) do
-        timeline.assets.create(file: StringIO.new("%PDF fabricated"))
-      end
-    end
-    assert_requested(:put, STORAGE_URL, times: 1)
-    assert_not_requested(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets")
+    assert_requested(:post, DIRECT_UPLOADS_URL, times: 1)
+    assert_requested(:put, STORAGE_URL, times: 2, body: "%PDF fabricated")
+    assert_requested(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/assets", times: 1)
   end
 
   private
@@ -526,9 +536,9 @@ class ItemsTest < Minitest::Test
     end
   end
 
-  def fetch_timeline
+  def fetch_timeline(client = @bc)
     stub_request(:get, "#{BASE_URL}/timelines/#{TIMELINE_UUID}")
       .to_return(status: 200, body: { "timeline" => timeline_payload, "items" => [] }.to_json)
-    @bc.timelines.get(TIMELINE_UUID)
+    client.timelines.get(TIMELINE_UUID)
   end
 end

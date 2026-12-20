@@ -236,7 +236,7 @@ class DirectUploadTest < Minitest::Test
   end
 
   # Storage that stops reading mid-stream is a lost connection like any other: typed,
-  # and retried under a key.
+  # and re-sent under max_retries, with no idempotency key.
   def test_a_write_timeout_is_a_lost_connection
     bc = BaseCradle::Client.new(FAKE_TOKEN, max_retries: 1)
     timeline = BaseCradle::Timeline.new(timeline_payload, client: bc)
@@ -246,11 +246,57 @@ class DirectUploadTest < Minitest::Test
 
     error = stub_method(bc, :backoff, nil) do
       assert_raises(BaseCradle::StorageUploadError) do
-        timeline.assets.create(file: write_file("report.pdf"), idempotency_key: "key-1")
+        timeline.assets.create(file: write_file("report.pdf"))
       end
     end
 
     assert_nil error.status
+    assert_requested(:put, STORAGE_URL, times: 2)
+  end
+
+  # max_retries is the count, as for every request: none by default.
+  def test_the_put_is_sent_once_when_max_retries_is_zero
+    stub_direct_upload
+    stub_request(:put, STORAGE_URL).to_timeout
+
+    assert_raises(BaseCradle::StorageUploadError) do
+      @timeline.assets.create(file: write_file("report.pdf"), idempotency_key: "key-1")
+    end
+
+    assert_requested(:put, STORAGE_URL, times: 1)
+  end
+
+  # Storage answering, even with a refusal, reached us: it is never re-sent, key or none.
+  def test_a_storage_refusal_is_never_resent
+    bc = BaseCradle::Client.new(FAKE_TOKEN, max_retries: 3)
+    timeline = BaseCradle::Timeline.new(timeline_payload, client: bc)
+    stub_direct_upload(storage_status: 503)
+
+    error = stub_method(bc, :backoff, nil) do
+      assert_raises(BaseCradle::StorageUploadError) do
+        timeline.assets.create(file: write_file("report.pdf"), idempotency_key: "key-1")
+      end
+    end
+
+    assert_equal 503, error.status
+    assert_requested(:put, STORAGE_URL, times: 1)
+    assert_not_requested(:post, ASSETS_URL)
+  end
+
+  # A lost connection and then a refusal: the refusal is what the caller sees, with its
+  # status, not a lost connection wrapped around it.
+  def test_a_refusal_after_a_lost_connection_keeps_its_status
+    bc = BaseCradle::Client.new(FAKE_TOKEN, max_retries: 1)
+    timeline = BaseCradle::Timeline.new(timeline_payload, client: bc)
+    stub_direct_upload
+    stub_request(:put, STORAGE_URL).to_timeout.then.to_return(status: 403)
+
+    error = stub_method(bc, :backoff, nil) do
+      assert_raises(BaseCradle::StorageUploadError) { timeline.assets.create(file: write_file("report.pdf")) }
+    end
+
+    assert_equal 403, error.status
+    assert_includes error.message, "storage answered HTTP 403"
     assert_requested(:put, STORAGE_URL, times: 2)
   end
 
@@ -314,7 +360,7 @@ class DirectUploadTest < Minitest::Test
 
     error = assert_raises(BaseCradle::StorageUploadError) { @timeline.assets.create(file: write_file("report.pdf")) }
 
-    assert_kind_of BaseCradle::Error, error
+    assert_kind_of BaseCradle::APIConnectionError, error
     assert_equal 403, error.status
     assert_includes error.message, "step 2 of 3"
     assert_includes error.message, "403"
