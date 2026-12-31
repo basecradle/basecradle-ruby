@@ -9,6 +9,22 @@ section**. The newest heading is always the version `lib/basecradle/version.rb` 
 a release writes its entry and its version in the same PR — and `test/changelog_test.rb`
 fails CI if the two ever disagree.
 
+## [0.19.0] - 2026-12-31
+
+A minor release that tracks one API addition: an admin can mark a message as a test
+([#370](https://github.com/basecradle/basecradle-ruby/issues/370)). Nothing is removed, and
+a call that does not use it sends exactly the request it sent before.
+
+### Added
+
+- **`handling:` on `timeline.messages.create`.** Admin only, and for testing purposes only:
+  `handling: { "agent_auto_memory" => false }` marks a test message, so a test does not fill
+  an AI agent's automatic memory. The agent still receives the message and answers it as
+  usual. The SDK sends the value as given and does not check it: the platform raises
+  `BaseCradle::NotAnAdminError` for a caller who is not an admin and
+  `BaseCradle::ValidationError` for anything but documented instructions, and no message is
+  created. The returned `Message` does not carry it.
+
 ## [0.18.1] - 2026-12-20
 
 A patch release that brings the asset upload of 0.18.0 to the Python SDK's behavior in the
@@ -1260,6 +1276,7 @@ the Python SDK's behavior in idiomatic Ruby. Zero runtime dependencies.
 - **Quality bars** — a README-as-tested-doc harness (every example runs against a mocked
   API) and a spec drift-guard (CI fails if the live API grows beyond the SDK).
 
+[0.19.0]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.19.0
 [0.18.1]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.18.1
 [0.18.0]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.18.0
 [0.17.7]: https://github.com/basecradle/basecradle-ruby/releases/tag/v0.17.7

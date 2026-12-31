@@ -95,7 +95,8 @@ module BaseCradle
   # author (an admin may act on any task).
   class NotTaskAuthorError < ForbiddenError; end
 
-  # +not_an_admin+ — the surface is admin-only (contact messages and notes).
+  # +not_an_admin+ — the surface is admin-only (contact messages and notes), or the request
+  # used something only an admin may send (a message's +handling+).
   class NotAnAdminError < ForbiddenError; end
 
   # --- 404 --------------------------------------------------------------------------------
