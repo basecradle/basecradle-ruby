@@ -173,15 +173,30 @@ module BaseCradle
 
     # Post a message to this timeline (you must be a viewer; the timeline must be unlocked).
     #
+    # +handling+ (optional) is admin only, and for testing purposes only:
+    # <tt>{ "agent_auto_memory" => false }</tt> marks a test message, so a test does not
+    # fill an AI agent's automatic memory. The agent still receives the message and answers
+    # it as usual.
+    #
+    #   timeline.messages.create(body: "A test message.",
+    #                            handling: { "agent_auto_memory" => false })
+    #
+    # It is sent as given, and the platform alone judges it: a caller who is not an admin
+    # gets NotAnAdminError, anything but a Hash of documented instructions gets
+    # ValidationError, and either way no message is created. The returned message does not
+    # carry it.
+    #
     # +idempotency_key+ (optional, a UUID recommended) makes the create safe to retry: the
     # platform stores at most one message per key, so a resend returns the original message
     # instead of posting a second one. See +BaseCradle::Client#max_retries+ for automatic
     # retries.
     # A key HTTP cannot carry exactly as given raises ArgumentError before anything is
     # sent (see BaseCradle.idempotency_headers).
-    def create(body:, idempotency_key: nil)
+    def create(body:, handling: nil, idempotency_key: nil)
+      message = { "body" => body }
+      message["handling"] = handling unless handling.nil?
       response = @client.request("POST", "/timelines/#{@timeline_uuid}/messages",
-                                 json: { "message" => { "body" => body } },
+                                 json: { "message" => message },
                                  headers: BaseCradle.idempotency_headers(idempotency_key))
       Message.new(response.fetch("message"), client: @client)
     end

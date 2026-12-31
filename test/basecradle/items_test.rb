@@ -152,6 +152,67 @@ class ItemsTest < Minitest::Test
     end
   end
 
+  # Without handling, the request is byte-for-byte what it was before the keyword existed.
+  def test_message_create_without_handling_sends_no_handling_key
+    timeline = fetch_timeline
+    stub_message_create(status: 201, body: { "message" => message_payload })
+
+    timeline.messages.create(body: "hi")
+    timeline.messages.create(body: "hi", handling: nil)
+
+    assert_requested(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/messages", times: 2) do |req|
+      req.body == '{"message":{"body":"hi"}}'
+    end
+  end
+
+  # The platform alone judges handling, so the SDK passes on every value as given: an
+  # instruction it has never heard of, an empty Hash, even a value of the wrong type.
+  def test_message_create_sends_handling_as_given_beside_the_body
+    timeline = fetch_timeline
+    stub_message_create(status: 201, body: { "message" => message_payload })
+
+    [ { "agent_auto_memory" => false }, { "not_yet_invented" => "x" }, {}, false, "off" ].each do |handling|
+      WebMock.reset_executed_requests!
+      message = timeline.messages.create(body: "hi", handling: handling)
+
+      assert_instance_of BaseCradle::Message, message
+      assert_requested(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/messages") do |req|
+        JSON.parse(req.body) == { "message" => { "body" => "hi", "handling" => handling } }
+      end
+    end
+  end
+
+  def test_message_create_with_handling_by_a_non_admin_raises_not_an_admin
+    timeline = fetch_timeline
+    stub_message_create(
+      status: 403,
+      body: { "code" => "not_an_admin", "status" => 403, "title" => "Forbidden",
+              "detail" => "Only an admin may do this." }
+    )
+
+    error = assert_raises(BaseCradle::NotAnAdminError) do
+      timeline.messages.create(body: "hi", handling: { "agent_auto_memory" => false })
+    end
+    assert_equal "not_an_admin", error.code
+    assert_equal 403, error.status
+  end
+
+  def test_message_create_with_undocumented_handling_raises_validation_error
+    timeline = fetch_timeline
+    errors = { "handling" => [ "is invalid" ] }
+    stub_message_create(
+      status: 422,
+      body: { "code" => "validation_failed", "status" => 422, "title" => "Unprocessable Entity",
+              "errors" => errors }
+    )
+
+    error = assert_raises(BaseCradle::ValidationError) do
+      timeline.messages.create(body: "hi", handling: "off")
+    end
+    assert_equal 422, error.status
+    assert_equal errors, error.errors
+  end
+
   def test_timeline_tasks_create_serializes_a_time_to_iso8601
     timeline = fetch_timeline
     stub_request(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/tasks")
@@ -519,6 +580,12 @@ class ItemsTest < Minitest::Test
     stub_request(:get, "#{BASE_URL}/tasks/#{TASK_UUID}")
       .to_return(status: 200, body: { "task" => task_payload }.to_json)
     @bc.tasks.get(TASK_UUID)
+  end
+
+  def stub_message_create(status:, body:)
+    type = status < 400 ? "application/json" : "application/problem+json"
+    stub_request(:post, "#{BASE_URL}/timelines/#{TIMELINE_UUID}/messages")
+      .to_return(status: status, headers: { "Content-Type" => type }, body: body.to_json)
   end
 
   def stub_asset_create
